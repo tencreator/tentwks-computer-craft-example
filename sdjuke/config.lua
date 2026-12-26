@@ -3,7 +3,7 @@
 local M = {}
 
 M.PATH = "/sdjuke.cfg"
-M.VERSION = "1.0.0"
+M.VERSION = "1.1.1"
 M.PROTOCOL = "sd_jukebox"
 M.HOSTNAME = "sd-controller"
 
@@ -13,6 +13,7 @@ local defaults = {
   volume = 0.8,
   range = 16,
   controllerId = nil,
+  autoUpdate = true,
 }
 
 local function copyDefaults()
@@ -47,6 +48,9 @@ function M.load()
   cfg.range = math.max(1, math.min(64, math.floor(cfg.range)))
   if type(cfg.zone) ~= "string" or cfg.zone == "" then
     cfg.zone = defaults.zone
+  end
+  if cfg.autoUpdate == nil then
+    cfg.autoUpdate = true
   end
   return cfg
 end

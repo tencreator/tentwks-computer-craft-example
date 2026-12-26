@@ -20,6 +20,8 @@ local ui = {
   resultScroll = 0,
   catalog = nil,
   canControl = true,
+  version = "",
+  picked = nil,
 }
 
 local function colour()
@@ -28,38 +30,39 @@ end
 
 local function C(name)
   if not colour() then
-    if name == "bg" then return colours.black end
-    if name == "header" then return colours.black end
-    if name == "button" then return colours.white end
-    if name == "buttonText" then return colours.black end
-    if name == "muted" then return colours.white end
+    if name == "bg" or name == "panel" or name == "header" then return colours.black end
+    if name == "button" or name == "row" or name == "input" then return colours.black end
+    if name == "buttonText" or name == "muted" then return colours.white end
+    if name == "select" or name == "playing" then return colours.white end
+    if name == "selectText" then return colours.black end
     return colours.white
   end
   local map = {
     bg = colours.black,
+    panel = colours.grey,
     fg = colours.white,
     header = colours.blue,
     accent = colours.cyan,
     playing = colours.lime,
-    muted = colours.grey,
+    muted = colours.lightGrey,
     button = colours.grey,
     buttonText = colours.white,
     danger = colours.red,
     warn = colours.orange,
     select = colours.cyan,
     selectText = colours.black,
+    row = colours.grey,
+    input = colours.grey,
+    idle = colours.lightGrey,
   }
   return map[name] or colours.white
 end
 
 local function clip(s, w)
   s = tostring(s or "")
-  if #s <= w then
-    return s
-  end
-  if w <= 1 then
-    return s:sub(1, w)
-  end
+  if w <= 0 then return "" end
+  if #s <= w then return s end
+  if w <= 1 then return s:sub(1, w) end
   return s:sub(1, w - 1) .. "."
 end
 
@@ -74,6 +77,7 @@ local function addHit(disp, x1, y1, x2, y2, action, data)
 end
 
 local function fill(x, y, w, h, bg)
+  if w <= 0 or h <= 0 then return end
   term.setBackgroundColour(bg)
   for row = 0, h - 1 do
     term.setCursorPos(x, y + row)
@@ -88,16 +92,40 @@ local function writeAt(x, y, text, fg, bg)
   term.write(text)
 end
 
+local function bar(value, width)
+  width = math.max(4, width)
+  value = math.max(0, math.min(1, tonumber(value) or 0))
+  local filled = math.floor(value * width + 0.5)
+  return string.rep("#", filled) .. string.rep("-", width - filled)
+end
+
 local function button(disp, x, y, w, label, action, data, active)
+  if w <= 0 then return end
   local bg = active and C("select") or C("button")
   local fg = active and C("selectText") or C("buttonText")
   if not colour() then
     bg = active and colours.white or colours.black
     fg = active and colours.black or colours.white
   end
+  local text = clip(label, w)
+  local left = math.floor((w - #text) / 2)
   fill(x, y, w, 1, bg)
-  writeAt(x, y, pad(" " .. label, w), fg, bg)
+  writeAt(x + left, y, text, fg, bg)
   addHit(disp, x, y, x + w - 1, y, action, data)
+end
+
+local function buttonRow(disp, y, w, labels)
+  local n = #labels
+  if n == 0 then return end
+  local gap = w >= 30 and 1 or 0
+  local usable = w - gap * (n - 1)
+  local bw = math.max(3, math.floor(usable / n))
+  local x = 1
+  for i = 1, n do
+    local width = (i == n) and (w - x + 1) or bw
+    button(disp, x, y, width, labels[i][1], labels[i][2], labels[i][3], labels[i][4])
+    x = x + width + gap
+  end
 end
 
 function M.refreshDisplays()
@@ -129,77 +157,100 @@ local function selectedZone()
   return ui.zones[1]
 end
 
-local function nowPlayingText()
+local function playingCount()
+  local n = 0
+  for i = 1, #ui.zones do
+    if ui.zones[i].playing then n = n + 1 end
+  end
+  return n
+end
+
+local function nowPlayingInfo()
   if ui.selected == "*" then
-    local playing = 0
-    for i = 1, #ui.zones do
-      if ui.zones[i].playing then
-        playing = playing + 1
-      end
-    end
-    return playing .. " zone(s) playing", "Target: all zones"
+    return {
+      title = playingCount() .. " zone(s) playing",
+      artist = "Target: all zones",
+      volume = ui.zones[1] and ui.zones[1].volume or 0.8,
+      range = ui.zones[1] and ui.zones[1].range or 16,
+      playing = playingCount() > 0,
+    }
   end
   local z = selectedZone()
   if not z then
-    return "No zones yet", "Waiting for speakers"
+    return { title = "No zones yet", artist = "Waiting for speakers", volume = 0.8, range = 16, playing = false }
   end
   if z.playing and z.song then
-    return z.song.title or ("Song #" .. tostring(z.song.id)), z.song.artist or ""
+    return {
+      title = z.song.title or ("Song #" .. tostring(z.song.id)),
+      artist = z.song.artist or "",
+      volume = z.volume or 0.8,
+      range = z.range or 16,
+      playing = true,
+    }
   end
-  return "Idle", z.name
+  return {
+    title = "Idle",
+    artist = z.name,
+    volume = z.volume or 0.8,
+    range = z.range or 16,
+    playing = false,
+  }
 end
 
-local function zoneSummary(z)
-  if not z.online then
-    return "offline"
-  end
-  if z.playing and z.song then
-    return clip(z.song.title or "playing", 12)
-  end
-  return "idle"
+local function zoneStatus(z)
+  if not z.online then return "offline", C("danger") end
+  if z.playing and z.song then return clip(z.song.title or "playing", 14), C("playing") end
+  return "idle", C("idle")
 end
 
 local function drawHeader(disp, w, title)
   fill(1, 1, w, 1, C("header"))
-  writeAt(1, 1, pad(" " .. title, w), C("fg"), C("header"))
+  local right = ui.version ~= "" and ("v" .. ui.version) or ""
+  local left = " " .. title
+  if right ~= "" and #left + #right + 2 <= w then
+    writeAt(1, 1, left, C("fg"), C("header"))
+    writeAt(w - #right, 1, right .. " ", C("fg"), C("header"))
+  else
+    writeAt(1, 1, pad(left, w), C("fg"), C("header"))
+  end
 end
 
 local function drawFooter(disp, w, h, compact)
-  local y = h
-  fill(1, y, w, 1, C("bg"))
+  fill(1, h, w, 1, C("bg"))
   local msg = ui.message
   if ui.typing then
     msg = "Search: " .. ui.search .. "_"
   elseif msg == "" then
-    msg = compact and "1 home 2 find 3 queue" or "Arrows move  Enter play  / search  S stop"
+    msg = compact and "1 home  2 find  3 queue" or "Arrows move   Enter play   / search   Space stop"
   end
-  writeAt(1, y, pad(msg, w), C("muted"), C("bg"))
+  writeAt(1, h, pad(" " .. msg, w), C("muted"), C("bg"))
 end
 
-local function drawNav(disp, w, y, compact)
-  local labels = {
-    { "Home", "page", "home" },
-    { "Find", "page", "find" },
-    { "Queue", "page", "queue" },
-  }
-  local bw = math.max(6, math.floor(w / 3))
-  for i = 1, #labels do
-    local x = 1 + (i - 1) * bw
-    local width = (i == #labels) and (w - x + 1) or bw
-    button(disp, x, y, width, labels[i][1], labels[i][2], labels[i][3], ui.page == labels[i][3])
-  end
+local function drawNav(disp, w, y)
+  buttonRow(disp, y, w, {
+    { "Home", "page", "home", ui.page == "home" },
+    { "Find", "page", "find", ui.page == "find" },
+    { "Queue", "page", "queue", ui.page == "queue" },
+  })
 end
 
 local function drawHome(disp, w, h, compact)
-  local title, subtitle = nowPlayingText()
-  writeAt(2, 3, clip(title, w - 2), C("playing"), C("bg"))
-  writeAt(2, 4, clip(subtitle, w - 2), C("muted"), C("bg"))
+  local info = nowPlayingInfo()
+  local cardBg = colour() and colours.grey or colours.black
+  fill(1, 3, w, compact and 3 or 4, cardBg)
+  writeAt(2, 3, clip(info.playing and "NOW PLAYING" or "READY", w - 2), C("accent"), cardBg)
+  writeAt(2, 4, clip(info.title, w - 2), info.playing and C("playing") or C("fg"), cardBg)
+  writeAt(2, 5, clip(info.artist, w - 2), C("muted"), cardBg)
+  if not compact then
+    local volPct = math.floor((info.volume or 0) * 100 + 0.5)
+    writeAt(2, 6, clip("Vol " .. bar(info.volume, 8) .. " " .. volPct .. "%   Rng " .. tostring(info.range), w - 2), C("fg"), cardBg)
+  end
 
-  local listTop = 6
-  local listBot = compact and (h - 5) or (h - 6)
-  writeAt(2, 5, "Zones", C("accent"), C("bg"))
+  local listTop = compact and 7 or 8
+  local listBot = h - 4
+  writeAt(2, listTop - 1, "Zones", C("accent"), C("bg"))
 
-  local rows = { { name = "*", label = "all zones", online = true, playing = false } }
+  local rows = { { name = "*", online = true, playing = false } }
   for i = 1, #ui.zones do
     rows[#rows + 1] = ui.zones[i]
   end
@@ -212,21 +263,28 @@ local function drawHome(disp, w, h, compact)
     local y = listTop + i - 1
     if z then
       local selected = ui.selected == z.name
-      local mark = selected and ">" or " "
-      local status = z.name == "*" and "" or zoneSummary(z)
-      local line = mark .. pad(z.name == "*" and "all" or z.name, compact and 8 or 12) .. " " .. status
-      local fg = selected and C("select") or (z.online == false and C("danger") or C("fg"))
-      writeAt(1, y, pad(line, w), fg, C("bg"))
+      local bg = selected and C("select") or C("bg")
+      local fg = selected and C("selectText") or C("fg")
+      local name = z.name == "*" and "all zones" or z.name
+      local status, statusColour = " ", C("muted")
+      if z.name ~= "*" then
+        status, statusColour = zoneStatus(z)
+      else
+        status = playingCount() .. " playing"
+      end
+      fill(1, y, w, 1, bg)
+      writeAt(1, y, pad((selected and " > " or "   ") .. name, math.max(8, w - #status - 2)), fg, bg)
+      if not selected then
+        writeAt(math.max(1, w - #status), y, status, statusColour, bg)
+      else
+        writeAt(math.max(1, w - #status), y, status, fg, bg)
+      end
       addHit(disp, 1, y, w, y, "select", z.name)
     else
-      writeAt(1, y, string.rep(" ", w), C("fg"), C("bg"))
+      fill(1, y, w, 1, C("bg"))
     end
   end
 
-  local by = h - 3
-  if compact then
-    by = h - 3
-  end
   local labels = {
     { "Play", "play" },
     { "Stop", "stop" },
@@ -238,23 +296,24 @@ local function drawHome(disp, w, h, compact)
     labels[#labels + 1] = { "Rng-", "range", -4 }
     labels[#labels + 1] = { "Rng+", "range", 4 }
   end
-  local bw = math.max(4, math.floor(w / #labels))
-  for i = 1, #labels do
-    local x = 1 + (i - 1) * bw
-    local width = (i == #labels) and (w - x + 1) or bw
-    button(disp, x, by, width, labels[i][1], labels[i][2], labels[i][3], false)
-  end
+  buttonRow(disp, h - 2, w, labels)
 end
 
 local function drawFind(disp, w, h, compact)
-  writeAt(2, 3, clip("Find  " .. (ui.typing and (ui.search .. "_") or (ui.search ~= "" and ui.search or "tap here to type")), w - 2), C("accent"), C("bg"))
+  local box = ui.typing and (ui.search .. "_") or (ui.search ~= "" and ui.search or "tap to search")
+  fill(1, 3, w, 1, C("input"))
+  writeAt(1, 3, pad(" " .. box, w), ui.search == "" and not ui.typing and C("muted") or C("fg"), C("input"))
   addHit(disp, 1, 3, w, 3, "type", true)
+
   button(disp, 1, 4, math.min(10, w), "Search", "search", true, false)
   if ui.searchError then
-    writeAt(12, 4, clip(ui.searchError, w - 12), C("danger"), C("bg"))
+    writeAt(12, 4, clip(ui.searchError, math.max(1, w - 12)), C("danger"), C("bg"))
+  elseif ui.picked then
+    writeAt(12, 4, clip(ui.picked.title or "selected", math.max(1, w - 12)), C("playing"), C("bg"))
   end
+
   local top = 6
-  local bot = h - 3
+  local bot = h - 4
   local visible = math.max(1, bot - top + 1)
   if ui.resultScroll > math.max(0, #ui.results - visible) then
     ui.resultScroll = math.max(0, #ui.results - visible)
@@ -263,15 +322,21 @@ local function drawFind(disp, w, h, compact)
     local song = ui.results[i + ui.resultScroll]
     local y = top + i - 1
     if song then
-      local line = clip((song.title or "?") .. " - " .. (song.artist or ""), w - 1)
-      writeAt(1, y, pad(" " .. line, w), C("fg"), C("bg"))
+      local picked = ui.picked and ui.picked.id == song.id
+      local bg = picked and C("select") or C("bg")
+      local fg = picked and C("selectText") or C("fg")
+      local line = clip((song.title or "?") .. "  " .. (song.artist or ""), w - 2)
+      fill(1, y, w, 1, bg)
+      writeAt(1, y, pad(" " .. line, w), fg, bg)
       addHit(disp, 1, y, w, y, "pick", song)
     else
-      writeAt(1, y, string.rep(" ", w), C("fg"), C("bg"))
+      fill(1, y, w, 1, C("bg"))
     end
   end
-  button(disp, 1, h - 2, math.floor(w / 2), "Play sel", "play_pick", false, false)
-  button(disp, math.floor(w / 2) + 1, h - 2, w - math.floor(w / 2), "Queue sel", "queue_pick", false, false)
+  buttonRow(disp, h - 2, w, {
+    { "Play", "play_pick" },
+    { "Queue", "queue_pick" },
+  })
 end
 
 local function currentQueue()
@@ -284,10 +349,10 @@ end
 
 local function drawQueue(disp, w, h, compact)
   local queue, z = currentQueue()
-  local heading = z and ("Queue: " .. z.name) or "Queue: pick a zone"
+  local heading = z and ("Queue  " .. z.name) or "Queue  pick a zone"
   writeAt(2, 3, clip(heading, w - 2), C("accent"), C("bg"))
   local top = 5
-  local bot = h - 3
+  local bot = h - 4
   if not z then
     writeAt(2, 5, "Select a zone on Home.", C("muted"), C("bg"))
   elseif #queue == 0 then
@@ -297,27 +362,34 @@ local function drawQueue(disp, w, h, compact)
       local song = queue[i]
       local y = top + i - 1
       if song then
-        writeAt(1, y, pad(" " .. i .. ". " .. clip((song.title or "?") .. " - " .. (song.artist or ""), w - 5), w), C("fg"), C("bg"))
+        local line = i .. ". " .. (song.title or "?") .. "  " .. (song.artist or "")
+        writeAt(1, y, pad(" " .. clip(line, w - 2), w), C("fg"), C("bg"))
       end
     end
   end
-  button(disp, 1, h - 2, math.floor(w / 2), "Skip", "skip", nil, false)
-  button(disp, math.floor(w / 2) + 1, h - 2, w - math.floor(w / 2), "Clear", "clear_queue", nil, false)
+  buttonRow(disp, h - 2, w, {
+    { "Skip", "skip" },
+    { "Clear", "clear_queue" },
+  })
 end
 
 local function drawNode(disp, w, h)
   local st = ui.nodeStatus or {}
   drawHeader(disp, w, "Zone " .. tostring(st.zone or "?"))
-  writeAt(2, 3, "Controller: " .. (ui.controllerId and ("#" .. ui.controllerId) or "searching"), C("muted"), C("bg"))
-  writeAt(2, 4, "Speakers: " .. tostring(st.speakers or 0), C("fg"), C("bg"))
+  local cardBg = colour() and colours.grey or colours.black
+  fill(1, 3, w, 5, cardBg)
+  writeAt(2, 3, "NODE", C("accent"), cardBg)
+  writeAt(2, 4, "Controller  " .. (ui.controllerId and ("#" .. ui.controllerId) or "searching"), C("muted"), cardBg)
+  writeAt(2, 5, "Speakers    " .. tostring(st.speakers or 0), C("fg"), cardBg)
   if st.playing and st.song then
-    writeAt(2, 6, clip(st.song.title or "Playing", w - 2), C("playing"), C("bg"))
-    writeAt(2, 7, clip(st.song.artist or "", w - 2), C("muted"), C("bg"))
+    writeAt(2, 6, clip(st.song.title or "Playing", w - 2), C("playing"), cardBg)
+    writeAt(2, 7, clip(st.song.artist or "", w - 2), C("muted"), cardBg)
   else
-    writeAt(2, 6, "Idle", C("muted"), C("bg"))
+    writeAt(2, 6, "Idle", C("muted"), cardBg)
+    writeAt(2, 7, "Waiting for controller", C("muted"), cardBg)
   end
-  writeAt(2, 9, "Queue: " .. tostring(st.queue and #st.queue or 0), C("fg"), C("bg"))
-  writeAt(2, h, pad("Node follows the controller", w), C("muted"), C("bg"))
+  writeAt(2, 9, "Queue  " .. tostring(st.queue and #st.queue or 0), C("fg"), C("bg"))
+  writeAt(1, h, pad(" Follows the controller", w), C("muted"), C("bg"))
 end
 
 local function drawOne(disp)
@@ -332,9 +404,8 @@ local function drawOne(disp)
   if ui.role == "node" then
     drawNode(disp, w, h)
   else
-    local roleLabel = ui.role
-    drawHeader(disp, w, "Soundtrack  " .. roleLabel)
-    drawNav(disp, w, 2, compact)
+    drawHeader(disp, w, "Jukebox  " .. ui.role)
+    drawNav(disp, w, 2)
     if ui.page == "find" then
       drawFind(disp, w, h, compact)
     elseif ui.page == "queue" then
@@ -381,10 +452,11 @@ function M.setMessage(msg)
   ui.message = msg or ""
 end
 
-function M.start(role)
+function M.start(role, version)
   ui.role = role
   ui.page = "home"
   ui.canControl = role ~= "node"
+  ui.version = version or ""
   M.refreshDisplays()
   local info = speakers.catalogInfo()
   ui.catalog = info

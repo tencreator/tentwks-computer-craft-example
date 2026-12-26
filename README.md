@@ -14,12 +14,17 @@ wget run https://raw.githubusercontent.com/tencreator/tentwks-computer-craft-exa
 
 The installer downloads the program, asks for a role, writes `/startup`, and reboots.
 
+After that, each computer checks GitHub on boot and every 10 minutes. If a newer version is published, it downloads the files and reboots. Role and zone settings in `/sdjuke.cfg` are kept. The periodic check runs in the background so speaker nodes stay online while it downloads.
+
 Other commands after the first download:
 
 ```
+install.lua update
 install.lua setup
 install.lua uninstall
 ```
+
+To turn auto-update off, set `autoUpdate = false` in `/sdjuke.cfg`.
 
 If HTTP is disabled, copy this repository onto a floppy disk, put the disk in a drive, and run `install` from the disk.
 
@@ -79,6 +84,8 @@ The controller is the only machine that sends playback commands. Nodes follow th
 | Path | Purpose |
 | --- | --- |
 | `install.lua` | wget installer |
+| `sdjuke/version` | Installed version stamp |
+| `sdjuke/update.lua` | Auto-update from GitHub |
 | `sdjuke/main.lua` | Boot and event loop |
 | `sdjuke/controller.lua` | Zone registry and routing |
 | `sdjuke/node.lua` | Room speaker node |
@@ -92,3 +99,4 @@ The controller is the only machine that sends playback commands. Nodes follow th
 - Catalog search needs the Soundtrack Discs catalog to be ready on the server.
 - Nodes ignore other rooms' speakers, even if `listSpeakers()` can see them.
 - Playlists are managed by the jukebox so multi-speaker rooms stay together on skip and song end.
+- Computers already running 1.0.0 need one more `wget run` of the installer to receive the updater. After that, updates apply automatically.

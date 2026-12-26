@@ -3,6 +3,8 @@
 
 local REPO = "https://raw.githubusercontent.com/tencreator/tentwks-computer-craft-example/main"
 local FILES = {
+  "install.lua",
+  "sdjuke/version",
   "sdjuke/main.lua",
   "sdjuke/config.lua",
   "sdjuke/net.lua",
@@ -10,6 +12,7 @@ local FILES = {
   "sdjuke/controller.lua",
   "sdjuke/node.lua",
   "sdjuke/ui.lua",
+  "sdjuke/update.lua",
 }
 local STARTUP = "/startup"
 local STARTUP_BODY = [[
@@ -261,6 +264,7 @@ local function setup()
     zone = zone,
     volume = 0.8,
     range = 16,
+    autoUpdate = true,
   }
   local ok, err = writeFile("/sdjuke.cfg", textutils.serialize(cfg))
   if not ok then
@@ -305,6 +309,7 @@ end
 if command == "help" or command == "-h" or command == "--help" then
   print("Soundtrack Jukebox installer")
   print("install.lua           install / update")
+  print("install.lua update    download latest files")
   print("install.lua setup     change role")
   print("install.lua uninstall remove files")
   return
@@ -329,13 +334,24 @@ end
 term.clear()
 term.setCursorPos(1, 1)
 print("Soundtrack Jukebox")
-print("Installer 1.0.0")
+print("Installer 1.1.1")
 print("")
 
+local alreadySetup = fs.exists("/sdjuke.cfg")
 local ok, err = installFiles()
 if not ok then
   fail(err or "install failed")
   fail("If HTTP is blocked, copy the repo onto a floppy disk and run install.lua from the disk.")
+  return
+end
+
+if command == "update" or alreadySetup then
+  writeStartup()
+  print("")
+  print("Updated. Config kept.")
+  print("Rebooting...")
+  sleep(1)
+  os.reboot()
   return
 end
 

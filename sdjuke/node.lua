@@ -68,8 +68,11 @@ function M.hello()
 end
 
 function M.report()
+  local msg = M.status()
   if state.controllerId then
-    net.send(state.controllerId, M.status())
+    net.send(state.controllerId, msg)
+  else
+    net.broadcast(msg)
   end
 end
 
@@ -192,9 +195,7 @@ function M.tick()
   speakers.refresh()
   -- Re-announce so a rebooted controller can rediscover this zone.
   M.hello()
-  if state.controllerId then
-    M.report()
-  end
+  M.report()
 end
 
 function M.getControllerId()

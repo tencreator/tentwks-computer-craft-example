@@ -8,6 +8,7 @@ local speakers = require("sdjuke.speakers")
 local controller = require("sdjuke.controller")
 local node = require("sdjuke.node")
 local ui = require("sdjuke.ui")
+local update = require("sdjuke.update")
 
 local cfg = config.load()
 
@@ -90,6 +91,22 @@ end
 
 setupIfNeeded()
 
+if cfg.autoUpdate ~= false then
+  clear()
+  print("Soundtrack Jukebox " .. update.localVersion())
+  print("Checking for updates...")
+  local updated, msg = update.checkAndApply()
+  if updated then
+    print(msg)
+    print("Rebooting...")
+    sleep(1)
+    os.reboot()
+  elseif msg and not tostring(msg):find("up to date", 1, true) then
+    print(msg)
+    sleep(1)
+  end
+end
+
 if not speakers.available() then
   clear()
   printError("soundtrackdiscs API not found.")
@@ -97,7 +114,7 @@ if not speakers.available() then
   return
 end
 
-ui.start(cfg.role)
+ui.start(cfg.role, update.localVersion())
 
 if cfg.role == "controller" then
   if not needModem() then return end
@@ -143,6 +160,7 @@ ui.draw()
 
 local heartbeat = os.startTimer(2)
 local redraw = os.startTimer(0.5)
+local updateTimer = os.startTimer(600)
 
 while true do
   local ev, a, b, c, d = os.pullEvent()
@@ -166,6 +184,22 @@ while true do
     end
     heartbeat = os.startTimer(2)
     ui.draw()
+  elseif ev == "timer" and a == updateTimer then
+    if cfg.autoUpdate ~= false and not update.busy() then
+      update.startCheck()
+    end
+    updateTimer = os.startTimer(600)
+  elseif ev == "http_success" or ev == "http_failure" then
+    local updated, msg = update.handleHttp(ev, a, b)
+    if updated then
+      ui.setMessage(msg or "Updated")
+      ui.draw()
+      sleep(1)
+      os.reboot()
+    elseif msg and msg ~= "" and not tostring(msg):find("up to date", 1, true) then
+      ui.setMessage(msg)
+      ui.draw()
+    end
   elseif ev == "timer" and a == redraw then
     if cfg.role == "controller" or cfg.role == "standalone" then
       controller.refreshLocal()
@@ -195,7 +229,6 @@ while true do
           ui.setMessage(msg.error or "error")
         end
       end
-      ui.draw()
     end
   elseif ev == "soundtrackdiscs_stopped" then
     if cfg.role == "controller" or cfg.role == "standalone" then

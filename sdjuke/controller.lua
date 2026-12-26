@@ -5,7 +5,7 @@ local speakers = require("sdjuke.speakers")
 
 local M = {}
 
-local ZONE_TIMEOUT = 12
+local ZONE_TIMEOUT = 30
 
 local state = {
   zones = {},
@@ -15,6 +15,9 @@ local state = {
 }
 
 local function now()
+  if os.epoch then
+    return os.epoch("utc") / 1000
+  end
   return os.clock()
 end
 
