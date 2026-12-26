@@ -334,7 +334,7 @@ end
 term.clear()
 term.setCursorPos(1, 1)
 print("Soundtrack Jukebox")
-print("Installer 1.1.1")
+print("Installer 1.1.2")
 print("")
 
 local alreadySetup = fs.exists("/sdjuke.cfg")

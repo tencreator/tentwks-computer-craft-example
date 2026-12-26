@@ -3,7 +3,7 @@
 local M = {}
 
 M.PATH = "/sdjuke.cfg"
-M.VERSION = "1.1.1"
+M.VERSION = "1.1.2"
 M.PROTOCOL = "sd_jukebox"
 M.HOSTNAME = "sd-controller"
 

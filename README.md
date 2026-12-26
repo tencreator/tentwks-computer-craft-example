@@ -75,9 +75,11 @@ The controller is the only machine that sends playback commands. Nodes follow th
 ## Controls
 
 - Touch or click buttons on advanced computers, pockets, and monitors
+- On Find, tap a song to select it, then use Play or Queue
 - `1` Home, `2` Find, `3` Queue
 - `/` starts search typing
 - Space stops the selected zone
+- Monitors are scaled to 0.5 automatically when the default 7x5 screen is too small
 
 ## Files
 

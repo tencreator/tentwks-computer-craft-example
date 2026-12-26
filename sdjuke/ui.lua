@@ -22,6 +22,7 @@ local ui = {
   canControl = true,
   version = "",
   picked = nil,
+  cursor = 1,
 }
 
 local function colour()
@@ -139,6 +140,13 @@ function M.refreshDisplays()
     if peripheral.getType(name) == "monitor" then
       local mon = peripheral.wrap(name)
       if mon then
+        -- Default 1x1 monitors are only 7x5, which cannot fit this UI.
+        if mon.getSize and mon.setTextScale then
+          local mw, mh = mon.getSize()
+          if mw < 26 or mh < 14 then
+            mon.setTextScale(0.5)
+          end
+        end
         ui.displays[#ui.displays + 1] = { id = name, term = mon, kind = "monitor" }
       end
     end
@@ -234,21 +242,57 @@ local function drawNav(disp, w, y)
   })
 end
 
+local function homeMetrics(w, h)
+  local buttons = math.max(4, h - 2)
+  local showCard = h >= 11
+  local showVol = h >= 13
+  local cardH = 0
+  if showCard then
+    cardH = showVol and 4 or 3
+  end
+  local cardTop = 3
+  local zonesLabel = showCard and (cardTop + cardH) or 4
+  local listTop = zonesLabel + 1
+  local listBot = buttons - 1
+  if listBot < listTop then
+    listBot = listTop
+  end
+  return {
+    compact = w < 32 or h < 14,
+    showCard = showCard,
+    showVol = showVol,
+    cardTop = cardTop,
+    cardH = cardH,
+    zonesLabel = zonesLabel,
+    listTop = listTop,
+    listBot = listBot,
+    buttons = buttons,
+  }
+end
+
 local function drawHome(disp, w, h, compact)
   local info = nowPlayingInfo()
+  local m = homeMetrics(w, h)
   local cardBg = colour() and colours.grey or colours.black
-  fill(1, 3, w, compact and 3 or 4, cardBg)
-  writeAt(2, 3, clip(info.playing and "NOW PLAYING" or "READY", w - 2), C("accent"), cardBg)
-  writeAt(2, 4, clip(info.title, w - 2), info.playing and C("playing") or C("fg"), cardBg)
-  writeAt(2, 5, clip(info.artist, w - 2), C("muted"), cardBg)
-  if not compact then
-    local volPct = math.floor((info.volume or 0) * 100 + 0.5)
-    writeAt(2, 6, clip("Vol " .. bar(info.volume, 8) .. " " .. volPct .. "%   Rng " .. tostring(info.range), w - 2), C("fg"), cardBg)
+  if m.showCard then
+    fill(1, m.cardTop, w, m.cardH, cardBg)
+    writeAt(2, m.cardTop, clip(info.playing and "NOW PLAYING" or "READY", w - 2), C("accent"), cardBg)
+    writeAt(2, m.cardTop + 1, clip(info.title, w - 2), info.playing and C("playing") or C("fg"), cardBg)
+    writeAt(2, m.cardTop + 2, clip(info.artist, w - 2), C("muted"), cardBg)
+    if m.showVol then
+      local volPct = math.floor((info.volume or 0) * 100 + 0.5)
+      local barW = math.max(6, math.min(12, w - 22))
+      writeAt(2, m.cardTop + 3, clip("Vol " .. bar(info.volume, barW) .. " " .. volPct .. "%  Rng " .. tostring(info.range), w - 2), C("fg"), cardBg)
+    end
+  else
+    writeAt(1, 3, pad(" " .. clip(info.title, w - 2), w), info.playing and C("playing") or C("fg"), C("bg"))
   end
 
-  local listTop = compact and 7 or 8
-  local listBot = h - 4
-  writeAt(2, listTop - 1, "Zones", C("accent"), C("bg"))
+  local listTop = m.listTop
+  local listBot = m.listBot
+  if m.showCard or h >= 8 then
+    writeAt(2, m.zonesLabel, "Zones", C("accent"), C("bg"))
+  end
 
   local rows = { { name = "*", online = true, playing = false } }
   for i = 1, #ui.zones do
@@ -274,11 +318,7 @@ local function drawHome(disp, w, h, compact)
       end
       fill(1, y, w, 1, bg)
       writeAt(1, y, pad((selected and " > " or "   ") .. name, math.max(8, w - #status - 2)), fg, bg)
-      if not selected then
-        writeAt(math.max(1, w - #status), y, status, statusColour, bg)
-      else
-        writeAt(math.max(1, w - #status), y, status, fg, bg)
-      end
+      writeAt(math.max(1, w - #status), y, status, selected and fg or statusColour, bg)
       addHit(disp, 1, y, w, y, "select", z.name)
     else
       fill(1, y, w, 1, C("bg"))
@@ -292,11 +332,11 @@ local function drawHome(disp, w, h, compact)
     { "Vol-", "vol", -0.1 },
     { "Vol+", "vol", 0.1 },
   }
-  if not compact then
+  if w >= 36 then
     labels[#labels + 1] = { "Rng-", "range", -4 }
     labels[#labels + 1] = { "Rng+", "range", 4 }
   end
-  buttonRow(disp, h - 2, w, labels)
+  buttonRow(disp, m.buttons, w, labels)
 end
 
 local function drawFind(disp, w, h, compact)
@@ -309,7 +349,9 @@ local function drawFind(disp, w, h, compact)
   if ui.searchError then
     writeAt(12, 4, clip(ui.searchError, math.max(1, w - 12)), C("danger"), C("bg"))
   elseif ui.picked then
-    writeAt(12, 4, clip(ui.picked.title or "selected", math.max(1, w - 12)), C("playing"), C("bg"))
+    writeAt(12, 4, clip("Selected: " .. (ui.picked.title or "song"), math.max(1, w - 12)), C("playing"), C("bg"))
+  else
+    writeAt(12, 4, clip("Tap a song to select", math.max(1, w - 12)), C("muted"), C("bg"))
   end
 
   local top = 6
@@ -322,7 +364,7 @@ local function drawFind(disp, w, h, compact)
     local song = ui.results[i + ui.resultScroll]
     local y = top + i - 1
     if song then
-      local picked = ui.picked and ui.picked.id == song.id
+      local picked = (ui.picked and ui.picked.id == song.id) or (ui.cursor == i + ui.resultScroll)
       local bg = picked and C("select") or C("bg")
       local fg = picked and C("selectText") or C("fg")
       local line = clip((song.title or "?") .. "  " .. (song.artist or ""), w - 2)
@@ -334,8 +376,8 @@ local function drawFind(disp, w, h, compact)
     end
   end
   buttonRow(disp, h - 2, w, {
-    { "Play", "play_pick" },
-    { "Queue", "queue_pick" },
+    { "Play", "play_pick", nil, ui.picked ~= nil },
+    { "Queue", "queue_pick", nil, false },
   })
 end
 
@@ -487,7 +529,8 @@ local function runSearch()
     ui.results = songsOrErr
     ui.searchError = nil
     ui.resultScroll = 0
-    ui.message = #ui.results .. " result(s)"
+    ui.cursor = 1
+    ui.message = #ui.results .. " result(s)  |  tap to select"
   else
     ui.results = {}
     ui.searchError = songsOrErr
@@ -539,18 +582,31 @@ function M.handle(ev, a, b, c)
         ui.page = "queue"
       elseif a == keys.up then
         if ui.page == "find" then
-          ui.resultScroll = math.max(0, ui.resultScroll - 1)
+          ui.cursor = math.max(1, (ui.cursor or 1) - 1)
+          if ui.cursor <= ui.resultScroll then
+            ui.resultScroll = math.max(0, ui.cursor - 1)
+          end
+          if ui.results[ui.cursor] then
+            action, data = "pick", ui.results[ui.cursor]
+          end
         else
           ui.scroll = math.max(0, ui.scroll - 1)
         end
       elseif a == keys.down then
         if ui.page == "find" then
-          ui.resultScroll = ui.resultScroll + 1
+          ui.cursor = math.min(#ui.results, (ui.cursor or 1) + 1)
+          if ui.results[ui.cursor] then
+            action, data = "pick", ui.results[ui.cursor]
+          end
         else
           ui.scroll = ui.scroll + 1
         end
-      elseif a == keys.enter and ui.page == "find" and ui.results[1 + ui.resultScroll] then
-        action, data = "pick", ui.results[1 + ui.resultScroll]
+      elseif a == keys.enter and ui.page == "find" then
+        if ui.picked then
+          action = "play_pick"
+        elseif ui.results[ui.cursor or 1] then
+          action, data = "pick", ui.results[ui.cursor or 1]
+        end
       elseif a == keys.space then
         action = "stop"
       end
@@ -585,8 +641,14 @@ function M.handle(ev, a, b, c)
     return nil
   elseif action == "pick" then
     ui.picked = data
-    ui.message = "Selected " .. (data.title or "song")
-    return { action = "play", zones = targetZones(), songId = data.id }
+    for i = 1, #ui.results do
+      if ui.results[i].id == data.id then
+        ui.cursor = i
+        break
+      end
+    end
+    ui.message = "Selected " .. (data.title or "song") .. "  |  Play or Queue"
+    return nil
   elseif action == "play" then
     if ui.picked then
       return { action = "play", zones = targetZones(), songId = ui.picked.id }
@@ -597,13 +659,17 @@ function M.handle(ev, a, b, c)
     return nil
   elseif action == "play_pick" then
     if ui.picked then
+      ui.message = "Playing " .. (ui.picked.title or "song")
       return { action = "play", zones = targetZones(), songId = ui.picked.id }
     end
+    ui.message = "Select a song first"
     return nil
   elseif action == "queue_pick" then
     if ui.picked then
+      ui.message = "Queued " .. (ui.picked.title or "song")
       return { action = "enqueue", zones = targetZones(), songId = ui.picked.id }
     end
+    ui.message = "Select a song first"
     return nil
   elseif action == "stop" then
     return { action = "stop", zones = targetZones() }
